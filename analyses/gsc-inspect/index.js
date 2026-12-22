@@ -46,6 +46,7 @@
 import { mapLimit } from '../../lib/concurrency.js';
 import { GscApiError, URL_INSPECTION_QUOTA, inspectUrl, inspectionToRow, resolveAccessToken, urlBelongsToProperty } from '../../lib/gsc-api.js';
 import { normalizeUrlKey } from '../../lib/gsc-import.js';
+import { normalizeAccount } from '../../lib/oauth.js';
 import { countInspectionsSince, upsertGscInspection } from '../../db/db.js';
 import { resolveProperty } from '../gsc-fetch/index.js';
 
@@ -253,20 +254,21 @@ export function selectCandidates(db, project, { property, limit, maxAgeDays, now
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} project
- * @param {object} config           the project config (target.domain, gsc.property)
+ * @param {object} config           the project config (target.domain, gsc.property, gsc.account)
  * @param {object} [opts]
  * @param {string[]} [opts.urls]          inspect exactly these (see selectCandidates)
  * @param {number}   [opts.limit]         (DEFAULTS.limit)
  * @param {number}   [opts.maxAgeDays]    (DEFAULTS.maxAgeDays)
  * @param {string}   [opts.property]      override the property; else config.gsc.property, else matched
  * @param {string}   [opts.accessToken]   explicit token; see resolveAccessToken for precedence
+ * @param {string}   [opts.account]       named Google account to inspect as; else config.gsc.account, else the default sign-in
  * @param {object}   [opts.oauth]         injectable OAuth module (tests)
  * @param {function} [opts.fetch]         injectable fetch (tests)
  * @param {number}   [opts.concurrency]   (DEFAULTS.concurrency)
  * @param {boolean}  [opts.dryRun]        select and report; send nothing
  * @param {number}   [opts.now]           the clock, in ms (tests)
  * @param {function} [opts.onProgress]    ({ url, verdict, coverage_state, done, total }) after each inspection
- * @returns {Promise<{ project: string, property: string, property_reason: string, dry_run: boolean,
+ * @returns {Promise<{ project: string, property: string, property_reason: string, account: string|null, dry_run: boolean,
  *   planned: string[], inspected: number, requests: number,
  *   verdicts: { PASS: number, PARTIAL: number, FAIL: number, NEUTRAL: number, other: number },
  *   skipped_recent: number, skipped_out_of_property: string[], quota_capped: number,
@@ -285,7 +287,8 @@ export async function runGscInspect(db, project, config, opts = {}) {
   const maxAgeDays = intAtLeast(opts.maxAgeDays, 0, DEFAULTS.maxAgeDays);
   const concurrency = intAtLeast(opts.concurrency, 1, DEFAULTS.concurrency);
 
-  const accessToken = dryRun && configured ? null : await resolveAccessToken(opts);
+  const account = normalizeAccount(opts.account ?? config?.gsc?.account);
+  const accessToken = dryRun && configured ? null : await resolveAccessToken({ ...opts, account });
   const { property, reason } = await resolveProperty({ configured, config, accessToken, fetchImpl });
 
   const selection = selectCandidates(db, project, { property, limit, maxAgeDays, now, urls: opts.urls });
@@ -351,6 +354,7 @@ export async function runGscInspect(db, project, config, opts = {}) {
     project,
     property,
     property_reason: reason,
+    account,
     dry_run: dryRun,
     planned,
     inspected: results.length,

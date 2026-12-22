@@ -49,6 +49,7 @@ import {
   rowsToDaily,
   searchAnalyticsAll,
 } from '../../lib/gsc-api.js';
+import { normalizeAccount } from '../../lib/oauth.js';
 import { getGscCoverage, recordGscFetch, upsertGscDaily } from '../../db/db.js';
 
 /** Grain name → the Search Analytics dimensions, in the order keys come back. */
@@ -202,9 +203,10 @@ export async function resolveProperty({ configured, config, accessToken, fetchIm
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} project
- * @param {object} config           the project config (target.domain, gsc.property)
+ * @param {object} config           the project config (target.domain, gsc.property, gsc.account)
  * @param {object} [opts]
  * @param {string}   [opts.accessToken]   explicit token; see resolveAccessToken for precedence
+ * @param {string}   [opts.account]       named Google account to fetch as; else config.gsc.account, else the default sign-in
  * @param {object}   [opts.oauth]         injectable OAuth module (tests)
  * @param {function} [opts.fetch]         injectable fetch (tests)
  * @param {number}   [opts.days]          page_query lookback (DEFAULTS.days)
@@ -218,7 +220,7 @@ export async function resolveProperty({ configured, config, accessToken, fetchIm
  * @param {number}   [opts.rowLimit]      rows per request (tests; default the API ceiling)
  * @param {number}   [opts.maxRows]       row cap per window walk
  * @param {function} [opts.onProgress]    ({ grain, window, rows, requests, truncated }) after each window
- * @returns {Promise<{ project: string, property: string, property_reason: string, dry_run: boolean,
+ * @returns {Promise<{ project: string, property: string, property_reason: string, account: string|null, dry_run: boolean,
  *   grains: { grain: string, windows: { start: string, end: string, rows?: number, requests?: number, truncated?: boolean }[], rows: number, requests: number }[],
  *   coverage: Record<string, object|null>, fetched_at: number }>}
  */
@@ -233,7 +235,8 @@ export async function runGscFetch(db, project, config, opts = {}) {
   // A dry run with a known property has nothing to ask the API, so it must
   // not fail for want of a token. Everything else needs one, if only to list
   // the account's properties.
-  const accessToken = dryRun && configured ? null : await resolveAccessToken(opts);
+  const account = normalizeAccount(opts.account ?? config?.gsc?.account);
+  const accessToken = dryRun && configured ? null : await resolveAccessToken({ ...opts, account });
   const { property, reason } = await resolveProperty({ configured, config, accessToken, fetchImpl });
 
   const planning = { days: opts.days, months: opts.months, lagDays: opts.lagDays, revisionDays: opts.revisionDays };
@@ -283,6 +286,7 @@ export async function runGscFetch(db, project, config, opts = {}) {
     project,
     property,
     property_reason: reason,
+    account,
     dry_run: dryRun,
     grains: results,
     coverage,

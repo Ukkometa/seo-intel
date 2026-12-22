@@ -27,7 +27,7 @@ process.env.SEO_INTEL_LEGACY_TOKENS_DIR = legacyDir;
 const realLegacy = join(dirname(fileURLToPath(import.meta.url)), '..', '.tokens', 'google.json');
 const realLegacyBefore = existsSync(realLegacy) ? statSync(realLegacy).mtimeMs : null;
 
-const { getTokens, saveTokens, clearTokens, isConnected } = await import('../lib/oauth.js');
+const { getTokens, saveTokens, clearTokens, isConnected, listAccounts, normalizeAccount, getAccessToken, getAllConnectionStatus, getAuthUrl } = await import('../lib/oauth.js');
 
 const tokensDir = join(home, '.seo-intel', 'tokens');
 const file = join(tokensDir, 'google.json');
@@ -117,6 +117,73 @@ try {
   assert.deepEqual(getTokens('google'), legacyRecord, 'the migration is retried once the store is writable');
   assert.ok(existsSync(file) && !existsSync(legacyFile), 'and completes: home copy present, legacy file gone');
   clearTokens('google');
+
+  // ── Named accounts: a second sign-in beside the default one ───────────────
+  // The default sign-in stays in google.json; a named account gets a file of
+  // its own, so neither can overwrite, refresh into or disconnect the other.
+  const clientsFile = join(tokensDir, 'google-clients.json');
+  const main = { accessToken: 'main-a', refreshToken: 'main-r', expiresAt: Date.now() + 3_600_000, scopes: [] };
+  const clients = { accessToken: 'clients-a', refreshToken: 'clients-r', expiresAt: Date.now() + 3_600_000, scopes: [] };
+
+  assert.equal(normalizeAccount(undefined), null);
+  assert.equal(normalizeAccount(''), null);
+  assert.equal(normalizeAccount('default'), null, '"default" names the default sign-in');
+  assert.equal(normalizeAccount(' Clients '), 'clients', 'labels are trimmed and lowercased');
+  for (const bad of ['someone@example.com', '../google', 'a b', '-x', 'x'.repeat(33)]) {
+    assert.throws(() => normalizeAccount(bad), /Invalid account name/, `"${bad}" is refused`);
+  }
+
+  saveTokens('google', main);
+  assert.equal(isConnected('google', 'clients'), false, 'a named account is not connected just because the default is');
+  assert.equal(getTokens('google', 'clients'), null);
+  assert.deepEqual(listAccounts('google'), [], 'the default sign-in is not a named account');
+
+  saveTokens('google', clients, 'clients');
+  assert.ok(existsSync(clientsFile), 'a named account lives in google-<account>.json');
+  if (posix) assert.equal(statSync(clientsFile).mode & 0o777, 0o600, 'and is owner-only like the default');
+  assert.equal(getTokens('google', 'clients').refreshToken, 'clients-r');
+  assert.equal(getTokens('google').refreshToken, 'main-r', 'saving a named account leaves the default sign-in alone');
+  assert.equal(getTokens('google', 'default').refreshToken, 'main-r', '"default" reads the default sign-in');
+  assert.equal(await getAccessToken('google', 'clients'), 'clients-a', 'each account serves its own access token');
+  assert.equal(await getAccessToken('google'), 'main-a');
+  assert.deepEqual(listAccounts('google'), ['clients']);
+  assert.deepEqual(getAllConnectionStatus().google.accounts, ['clients'], 'status lists the connected named accounts');
+  assert.equal(getAllConnectionStatus().google.connected, true, 'and still reports the default sign-in by itself');
+
+  // A named account never falls back to the legacy package-root file: only
+  // the default sign-in ever lived there.
+  writeLegacy(legacyRecord);
+  assert.equal(getTokens('google', 'other'), null, 'the legacy file is not served as a named account');
+  assert.ok(existsSync(legacyFile), 'and is not migrated by a named-account read');
+  rmSync(legacyFile);
+
+  // Disconnecting one leaves the other connected, in both directions.
+  clearTokens('google', 'clients');
+  assert.ok(!existsSync(clientsFile), 'clearTokens removes the named account');
+  assert.equal(isConnected('google'), true, 'the default sign-in survives it');
+  saveTokens('google', clients, 'clients');
+  clearTokens('google');
+  assert.equal(isConnected('google'), false);
+  assert.equal(isConnected('google', 'clients'), true, 'the named account survives disconnecting the default');
+  assert.deepEqual(getAllConnectionStatus().google.accounts, ['clients']);
+  await assert.rejects(getAccessToken('google'), /seo-intel auth google$/, 'the default says how to reconnect itself');
+  clearTokens('google', 'clients');
+  await assert.rejects(getAccessToken('google', 'clients'), /seo-intel auth google --account clients$/, 'a named account names its own flag');
+
+  // The consent URL asks for the account chooser only for a named account:
+  // the browser is usually signed in to the default one already.
+  const savedClient = [process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET];
+  process.env.GOOGLE_CLIENT_ID = 'test-client-id';
+  process.env.GOOGLE_CLIENT_SECRET = 'test-client-secret';
+  try {
+    assert.equal(new URL(getAuthUrl('google').url).searchParams.get('prompt'), 'consent');
+    assert.equal(new URL(getAuthUrl('google', { account: 'clients' }).url).searchParams.get('prompt'), 'select_account consent');
+  } finally {
+    for (const [i, key] of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'].entries()) {
+      if (savedClient[i] === undefined) delete process.env[key];
+      else process.env[key] = savedClient[i];
+    }
+  }
 
   // ── Hermetic: the real package root was never touched ─────────────────────
   const realLegacyAfter = existsSync(realLegacy) ? statSync(realLegacy).mtimeMs : null;

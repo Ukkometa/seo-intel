@@ -243,7 +243,7 @@ Then name it in the projects that should use it, in `config/<project>.json`:
 "gsc": { "account": "clients" }
 ```
 
-`gsc-fetch`, `gsc-inspect` and `gsc-platform --api` (and the MCP tools `fetch_gsc` and `inspect_urls`) read that project's Search Console as the named account; projects without `gsc.account` keep using the default sign-in. Both use the same `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. A project whose named account is not connected stops with the command to connect it; it never falls back to the default account. `seo-intel auth google --account clients --disconnect` removes that one sign-in.
+`gsc-fetch`, `gsc-inspect` and `gsc-platform --api` (and the MCP tools `fetch_gsc` and `inspect_urls`) read that project's Search Console as the named account; projects without `gsc.account` keep using the default sign-in. A named account uses the same `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` unless you give it an OAuth client of its own, with the account name as a suffix: `GOOGLE_CLIENT_ID_CLIENTS` and `GOOGLE_CLIENT_SECRET_CLIENTS`. You need that when Google answers "Error 403: org_internal", which means the shared client's app only admits accounts of one organisation. A project whose named account is not connected stops with the command to connect it; it never falls back to the default account. `seo-intel auth google --account clients --disconnect` removes that one sign-in.
 
 ## License
 

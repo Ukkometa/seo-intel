@@ -185,6 +185,49 @@ try {
     }
   }
 
+  // ── A named account can bring its own OAuth client ────────────────────────
+  // Needed when the shared client belongs to an app limited to one Google
+  // organisation. Sign-in and refresh must both use it: a refresh token only
+  // works with the client that issued it.
+  const clientKeys = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_CLIENT_ID_MY_SITES', 'GOOGLE_CLIENT_SECRET_MY_SITES'];
+  const savedKeys = clientKeys.map(k => process.env[k]);
+  const realFetch = globalThis.fetch;
+  try {
+    process.env.GOOGLE_CLIENT_ID = 'shared-id';
+    process.env.GOOGLE_CLIENT_SECRET = 'shared-secret';
+    delete process.env.GOOGLE_CLIENT_ID_MY_SITES;
+    delete process.env.GOOGLE_CLIENT_SECRET_MY_SITES;
+    const clientIdOf = account => new URL(getAuthUrl('google', { account }).url).searchParams.get('client_id');
+    assert.equal(clientIdOf('my-sites'), 'shared-id', 'without a client of its own a named account uses the shared one');
+
+    process.env.GOOGLE_CLIENT_ID_MY_SITES = 'own-id';
+    assert.throws(() => clientIdOf('my-sites'), /GOOGLE_CLIENT_SECRET_MY_SITES/, 'half a pair is refused, naming the missing half');
+    process.env.GOOGLE_CLIENT_SECRET_MY_SITES = 'own-secret';
+    assert.equal(clientIdOf('my-sites'), 'own-id', 'its own client wins once both halves are set');
+    assert.equal(clientIdOf(undefined), 'shared-id', 'the default sign-in keeps the shared client');
+    assert.equal(clientIdOf('other'), 'shared-id', 'and so does every other account');
+
+    const sent = [];
+    let answer = () => new Response(JSON.stringify({ access_token: 'fresh', expires_in: 3600 }), { status: 200 });
+    globalThis.fetch = async (url, init) => { sent.push(new URLSearchParams(init.body)); return answer(); };
+    const expired = { accessToken: 'old', refreshToken: 'my-r', expiresAt: 1, scopes: [] };
+    saveTokens('google', expired, 'my-sites');
+    saveTokens('google', { ...expired, refreshToken: 'shared-r' });
+    assert.equal(await getAccessToken('google', 'my-sites'), 'fresh');
+    assert.deepEqual(['client_id', 'client_secret', 'refresh_token'].map(k => sent[0].get(k)), ['own-id', 'own-secret', 'my-r'], 'refreshes with its own client');
+    assert.equal(await getAccessToken('google'), 'fresh');
+    assert.deepEqual(['client_id', 'client_secret', 'refresh_token'].map(k => sent[1].get(k)), ['shared-id', 'shared-secret', 'shared-r'], 'the default refreshes with the shared client');
+
+    saveTokens('google', expired, 'my-sites');
+    answer = () => new Response('{"error":"unauthorized_client"}', { status: 401 });
+    await assert.rejects(getAccessToken('google', 'my-sites'), /seo-intel auth google --account my-sites$/, 'a refused refresh says how to reconnect');
+    clearTokens('google', 'my-sites');
+    clearTokens('google');
+  } finally {
+    globalThis.fetch = realFetch;
+    clientKeys.forEach((k, i) => { if (savedKeys[i] === undefined) delete process.env[k]; else process.env[k] = savedKeys[i]; });
+  }
+
   // ── Hermetic: the real package root was never touched ─────────────────────
   const realLegacyAfter = existsSync(realLegacy) ? statSync(realLegacy).mtimeMs : null;
   assert.equal(realLegacyAfter, realLegacyBefore, `the test must not read from or write to ${realLegacy}`);

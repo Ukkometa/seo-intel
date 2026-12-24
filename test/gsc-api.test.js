@@ -358,8 +358,26 @@ try {
     err => err.message.includes('seo-intel auth google') && err.message.includes('GSC_ACCESS_TOKEN'),
   );
 
+  // A named account (gsc.account) reads its own sign-in, and a missing one is
+  // an error rather than a silent fall back to the default account.
+  const twoAccounts = {
+    isConnected: (provider, account) => provider === 'google' && (account === undefined || account === 'clients'),
+    getAccessToken: async (provider, account) => (account ? `from-${account}` : 'from-default'),
+  };
+  assert.equal(await resolveAccessToken({ oauth: twoAccounts, account: 'clients' }), 'from-clients',
+    'a named account uses its own sign-in');
+  assert.equal(await resolveAccessToken({ oauth: twoAccounts }), 'from-default', 'no account means the default sign-in');
+  assert.equal(await resolveAccessToken({ oauth: twoAccounts, account: 'default' }), 'from-default', '"default" means it too');
+  await assert.rejects(
+    resolveAccessToken({ oauth: twoAccounts, account: 'agency' }),
+    err => err.message.includes('seo-intel auth google --account agency') && !err.message.includes('from-default'),
+    'an unconnected named account is refused even though the default is connected',
+  );
+  await assert.rejects(resolveAccessToken({ oauth: twoAccounts, account: 'someone@example.com' }), /Invalid account name/);
+
   process.env.GSC_ACCESS_TOKEN = 'from-env';
   const refusing = { isConnected: () => true, getAccessToken: async () => { throw new Error('env must win over oauth'); } };
+  assert.equal(await resolveAccessToken({ oauth: refusing, account: 'clients' }), 'from-env', 'the env token beats a named account as well');
   assert.equal(await resolveAccessToken({ oauth: refusing }), 'from-env', 'the env token beats the connected account');
   assert.equal(await resolveAccessToken({ accessToken: 'explicit', oauth: refusing }), 'explicit', 'and an explicit token beats the env');
   delete process.env.GSC_ACCESS_TOKEN;

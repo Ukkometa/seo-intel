@@ -142,6 +142,7 @@ If you have subdomains (blog, docs, etc.) that you also want crawled:
 | `target` | Yes | Your main site (one per project) |
 | `owned` | No | Additional properties you control (subdomains, microsites) |
 | `gsc.property` | No | Search Console property `gsc-fetch` pulls from (`sc-domain:example.com` or `https://www.example.com/`); matched to `target.domain` when omitted |
+| `gsc.account` | No | Which connected Google account reads this project's Search Console: a name you chose with `seo-intel auth google --account <name>`. Omit it to use the default sign-in (`seo-intel auth google`) |
 | `bing.siteUrl` | No | Bing Webmaster Tools site `bing-links` reads, a URL prefix with a trailing slash (`https://www.example.com/`); matched to `target.domain` among the account's verified sites when omitted |
 | `competitors` | Yes | Sites you're competing against (2-10 recommended) |
 

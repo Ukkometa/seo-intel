@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Search Console: more than one Google account.** One sign-in served every project, so properties that belong to a different Google account had to be shared with it one by one. `seo-intel auth google --account <name>` now connects a second, named sign-in beside the default one (stored in its own owner-only file under `~/.seo-intel/tokens/`), and `"gsc": { "account": "<name>" }` in a project's config makes `gsc-fetch`, `gsc-inspect`, `gsc-platform --api`, the scheduled `run` and the MCP tools `fetch_gsc` and `inspect_urls` read that project as the named account. Projects without `gsc.account` behave as before. A named account that is not connected is an error that names the command to connect it, never a fall back to the default account. `seo-intel auth` lists the named accounts, `--account <name> --disconnect` removes one, and the consent screen shows Google's account chooser for a named sign-in so the browser's current login is not connected twice by accident. A named account can bring its own OAuth client (`GOOGLE_CLIENT_ID_<NAME>` and `GOOGLE_CLIENT_SECRET_<NAME>` in `.env`), for when the shared client's app is limited to one Google organisation and refuses outside accounts with "org_internal".
+
 ## 1.8.0 (2026-10-02)
 
 ### Highlights

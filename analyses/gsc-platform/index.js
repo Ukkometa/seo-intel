@@ -10,7 +10,7 @@
  * lib/gsc-api.js so every API consumer sends the same request and reports
  * the same failure. Token precedence for --api is documented there:
  * opts.accessToken, then GSC_ACCESS_TOKEN, then the account connected with
- * "seo-intel auth google". The OAuth module and fetch are injectable
+ * "seo-intel auth google" (the named one in gsc.account, when the config sets it). The OAuth module and fetch are injectable
  * (opts.oauth, opts.fetch) so tests can simulate "not connected" and API
  * responses without touching the real token store or the network.
  */
@@ -132,7 +132,9 @@ export async function runPlatformGapAnalysis(config, opts = {}) {
     if (!properties || typeof properties !== 'object' || !Object.keys(properties).length) {
       throw new Error('Configure gsc.platformProperties with verified Search Console property IDs before using --api.');
     }
-    const token = await resolveAccessToken(opts);
+    // gsc.account names the connected Google account that can see these
+    // properties; without it the default sign-in is used.
+    const token = await resolveAccessToken({ ...opts, account: opts.account ?? config?.gsc?.account });
     const fetchImpl = opts.fetch || globalThis.fetch;
     const endDate = opts.endDate || new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
     const startDate = opts.startDate || new Date(Date.now() - 31 * 86_400_000).toISOString().slice(0, 10);

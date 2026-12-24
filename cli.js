@@ -1063,6 +1063,17 @@ function exitIfConfigNameRefused(project) {
  * hands its /api/crawl body to `cli.js crawl` as this argument. What stays
  * here is the terminal's half: telling the person what they probably meant.
  */
+/**
+ * Whether the Google sign-in this project reads Search Console with is
+ * connected: the named account in gsc.account, else the default one. A
+ * malformed gsc.account reads as "not connected" here so the scheduled run
+ * carries on; gsc-fetch names the problem when it is run by hand.
+ */
+function gscConnectedFor(config) {
+  try { return isConnected('google', config?.gsc?.account); }
+  catch { return false; }
+}
+
 function loadConfig(project) {
   const config = readProjectConfig(project);
   if (config) return config;
@@ -1398,7 +1409,7 @@ program
     // current without a second cron entry. Incremental, so a covered project
     // costs a handful of requests. Best-effort: quota, a missing property or
     // an expired token must never sink the run.
-    if (isConnected('google')) {
+    if (gscConnectedFor(loadConfig(next.project))) {
       try {
         const gsc = await runGscFetch(db, next.project, loadConfig(next.project), {});
         console.log(chalk.green(`  📈 Search Console: +${gsc.grains.reduce((n, g) => n + g.rows, 0)} rows (${gsc.property})`));
@@ -1868,8 +1879,19 @@ program
   .description('Connect OAuth services (google, etc.) or show connection status')
   .option('--disconnect', 'Disconnect / remove stored tokens')
   .option('--port <port>', 'Callback port for OAuth redirect (default: 9876)')
+  .option('--account <name>', 'Connect or disconnect a second, named sign-in (e.g. "clients") beside the default one; a project uses it with gsc.account in its config')
   .action(async (provider, opts) => {
-    const { startOAuthFlow, getAllConnectionStatus, clearTokens, getProviderRequirements } = await import('./lib/oauth.js');
+    const { startOAuthFlow, getAllConnectionStatus, clearTokens, getProviderRequirements, normalizeAccount } = await import('./lib/oauth.js');
+
+    // A bad label is refused before anything is connected or removed.
+    let account = null;
+    try {
+      account = normalizeAccount(opts.account);
+    } catch (err) {
+      console.error(chalk.red(`\n  ✗ ${err.message}\n`));
+      process.exitCode = 1;
+      return;
+    }
 
     // No provider → show status
     if (!provider) {
@@ -1880,11 +1902,20 @@ program
 
       for (const req of requirements) {
         const status = statuses[req.id];
+        // Named accounts are listed whether or not the default one is
+        // connected: a project with gsc.account never reads the default.
+        const named = () => {
+          for (const name of status.accounts || []) {
+            console.log(chalk.green(`  ✓ ${req.name}`) + chalk.dim(` — account "${name}" connected (gsc.account: "${name}")`));
+          }
+        };
         if (status.connected) {
           console.log(chalk.green(`  ✓ ${req.name}`) + chalk.dim(` — connected (${status.scopes.length} scopes)`));
+          named();
         } else if (status.hasCredentials) {
           console.log(chalk.yellow(`  ○ ${req.name}`) + chalk.dim(' — credentials configured, not connected'));
           console.log(chalk.dim(`    → seo-intel auth ${req.id}`));
+          named();
         } else {
           console.log(chalk.red(`  ✗ ${req.name}`) + chalk.dim(' — not configured'));
           console.log(chalk.dim(`    → Add ${req.envVars.join(' + ')} to .env`));
@@ -1917,21 +1948,29 @@ program
 
     // Disconnect
     if (opts.disconnect) {
-      clearTokens(provider);
-      console.log(chalk.green(`\n  ✓ Disconnected from ${provider}. Tokens removed.\n`));
+      clearTokens(provider, account);
+      const which = account ? ` account "${account}"` : '';
+      console.log(chalk.green(`\n  ✓ Disconnected from ${provider}${which}. Tokens removed.\n`));
       return;
     }
 
     // Start OAuth flow
     console.log(chalk.dim(`\n  Starting ${provider} OAuth flow...`));
     console.log(chalk.dim('  A browser window will open for authorization.\n'));
+    if (account) {
+      console.log(chalk.dim(`  Signing in as account "${account}": pick the Google account that owns those properties.`));
+      console.log(chalk.dim('  The default sign-in is not changed.\n'));
+    }
 
     try {
       const result = await startOAuthFlow(provider, {
         port: opts.port ? parseInt(opts.port) : undefined,
+        account,
       });
-      console.log(chalk.green(`\n  ✓ Connected to ${provider}!`));
-      console.log(chalk.dim(`    Scopes: ${result.scopes.join(', ')}\n`));
+      console.log(chalk.green(`\n  ✓ Connected to ${provider}${account ? ` as account "${account}"` : ''}!`));
+      console.log(chalk.dim(`    Scopes: ${result.scopes.join(', ')}`));
+      if (account) console.log(chalk.dim(`    Use it in a project: "gsc": { "account": "${account}" } in config/<project>.json`));
+      console.log();
     } catch (err) {
       console.error(chalk.red(`\n  ✗ OAuth failed: ${err.message}\n`));
       if (err.message.includes('Missing')) {
@@ -5648,7 +5687,7 @@ program
     }
     if (!brief) { console.log(JSON.stringify({ command: 'gsc-fetch', ...result }, null, 2)); return; }
     const chosen = result.property_reason === 'configured' ? 'configured (gsc.property or --property)' : `auto-matched: ${result.property_reason}`;
-    console.log(`  Property: ${chalk.cyan(result.property)}  ${chalk.gray(chosen)}\n`);
+    console.log(`  Property: ${chalk.cyan(result.property)}  ${chalk.gray(chosen)}${result.account ? chalk.gray(`  · Google account "${result.account}"`) : ''}\n`);
     for (const g of result.grains) {
       const span = g.windows.length ? `${g.windows[0].start}..${g.windows[g.windows.length - 1].end}` : 'already current';
       if (result.dry_run) console.log(`  ${g.grain.padEnd(10)} ${g.windows.length} window(s) to fetch  ${chalk.gray(span)}`);
@@ -5722,7 +5761,7 @@ program
     }
     if (!brief) { console.log(JSON.stringify({ command: 'gsc-inspect', ...result }, null, 2)); return; }
     const chosen = result.property_reason === 'configured' ? 'configured (gsc.property or --property)' : `auto-matched: ${result.property_reason}`;
-    console.log(`  Property: ${chalk.cyan(result.property)}  ${chalk.gray(chosen)}\n`);
+    console.log(`  Property: ${chalk.cyan(result.property)}  ${chalk.gray(chosen)}${result.account ? chalk.gray(`  · Google account "${result.account}"`) : ''}\n`);
 
     const LIST_CAP = 25;
     const andMore = (n) => (n > LIST_CAP ? chalk.gray(`  … and ${n - LIST_CAP} more`) : null);

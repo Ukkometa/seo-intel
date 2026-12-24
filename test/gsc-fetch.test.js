@@ -407,6 +407,33 @@ try {
     err => err.message.includes('seo-intel auth google'),
   );
 
+  // (b2) gsc.account in the project config picks the sign-in the fetch runs
+  // as, opts.account overrides it, and the result says which one was used.
+  const asked = [];
+  const twoAccounts = {
+    isConnected: (provider, account) => { asked.push(account); return account === undefined || account === 'clients'; },
+    getAccessToken: async (provider, account) => (account ? `tok-${account}` : 'tok-default'),
+  };
+  const accountMock = makeGscMock();
+  const viaConfig = await runGscFetch(db, 'acme', { ...CONFIG, gsc: { account: 'clients' } }, {
+    fetch: accountMock.fetch, oauth: twoAccounts, today: TODAY, dryRun: true, grains: ['page_query'],
+  });
+  assert.equal(viaConfig.account, 'clients');
+  assert.deepEqual(asked, ['clients'], 'the default sign-in is not consulted for a project with gsc.account');
+  assert.equal(accountMock.calls.get.length, 1);
+  assert.equal(accountMock.calls.get[0].authorization, 'Bearer tok-clients', 'the site list is read with that account');
+  const viaDefault = await runGscFetch(db, 'acme', CONFIG, { fetch: accountMock.fetch, oauth: twoAccounts, today: TODAY, dryRun: true, grains: ['page_query'] });
+  assert.equal(viaDefault.account, null, 'a project without gsc.account uses the default sign-in');
+  const viaOpts = await runGscFetch(db, 'acme', { ...CONFIG, gsc: { account: 'agency' } }, {
+    fetch: accountMock.fetch, oauth: twoAccounts, account: 'clients', today: TODAY, dryRun: true, grains: ['page_query'],
+  });
+  assert.equal(viaOpts.account, 'clients', 'opts.account overrides the config');
+  await assert.rejects(
+    runGscFetch(db, 'acme', { ...CONFIG, gsc: { account: 'agency' } }, { fetch: accountMock.fetch, oauth: twoAccounts, today: TODAY, dryRun: true }),
+    err => err.message.includes('seo-intel auth google --account agency'),
+    'a named account that is not connected never falls back to the default one',
+  );
+
   // (c) a dry run on a project with coverage plans the increment, not the full range.
   const covered = freshDb();
   await runGscFetch(covered, 'acme', CONFIG, { accessToken: 'tok', fetch: makeGscMock().fetch, today: TODAY, rowLimit: 2, grains: ['page_query'] });

@@ -230,6 +230,21 @@ Upload your GSC data for ranking insights:
 
 Query data no longer needs the export: connect your Google account with `seo-intel auth google` and run `seo-intel gsc-fetch <project>`, which pulls page×query, page and query rows straight from the Search Analytics API — every page at once, with real dates — and `page-contract` reads those first. Search Console links still come from the CSV export (`backlink-import`), because the Search Console API has no Links endpoint. The automated alternative is Bing Webmaster Tools' API: `seo-intel bing-links <project>` fetches the inbound links Bing reports, each with the target page and the anchor text the export never had. Bing's links come from Bing's own index, so they are a different sample from Google's and just as partial. `backlink-audit` reads rows from both sources, and a link both report is corroborated. And `seo-intel gsc-inspect <project>` asks Google the question no crawl can answer — has it indexed this page? — storing the URL Inspection verdict, coverage state and chosen canonical for your busiest pages first, within the API's 2,000-a-day quota, so `review` and `list_problems` show Google's fact rather than the crawl's inference. And `seo-intel demand <project>` turns the fetched rows into quick wins and long tails — the queries already within reach whose snippet or page-two position is leaving clicks behind, and the phrases people search that no page of yours answers — replacing the keyword-volume estimates a paid index sells with the demand Google actually measured for your site; `review` lists them under opportunities.
 
+**More than one Google account.** When some properties belong to a different Google account (your own sites under one login, a client's under another), connect it beside the first one instead of sharing every property across:
+
+```bash
+seo-intel auth google --account clients   # a second sign-in; the default one is not touched
+seo-intel auth                            # lists the default sign-in and every named account
+```
+
+Then name it in the projects that should use it, in `config/<project>.json`:
+
+```json
+"gsc": { "account": "clients" }
+```
+
+`gsc-fetch`, `gsc-inspect` and `gsc-platform --api` (and the MCP tools `fetch_gsc` and `inspect_urls`) read that project's Search Console as the named account; projects without `gsc.account` keep using the default sign-in. A named account uses the same `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` unless you give it an OAuth client of its own, with the account name as a suffix: `GOOGLE_CLIENT_ID_CLIENTS` and `GOOGLE_CLIENT_SECRET_CLIENTS`. You need that when Google answers "Error 403: org_internal", which means the shared client's app only admits accounts of one organisation. A project whose named account is not connected stops with the command to connect it; it never falls back to the default account. `seo-intel auth google --account clients --disconnect` removes that one sign-in.
+
 ## License
 
 ### Free Tier
